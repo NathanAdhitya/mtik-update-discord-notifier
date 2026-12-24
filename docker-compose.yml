@@ -1,6 +1,6 @@
-version: "3.9"
 services:
   mtik-updates-notifier:
+    image: ghcr.io/nathanadhitya/mtik-update-discord-notifier:latest
     build: .
     restart: on-failure
     volumes:

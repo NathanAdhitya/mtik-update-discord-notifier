@@ -1,8 +1,4 @@
 import "dotenv/config";
-if (!process.env.WEBHOOK_URL) {
-  logger.error("WEBHOOK_URL environment variable not set.");
-  process.exit(1);
-}
 
 const debugMode = process.argv.includes("--debug");
 const runOnceMode = process.argv.includes("--once");
@@ -13,31 +9,28 @@ const REQUEST_TIMEOUT = Number.isInteger(
   : 30000;
 
 import axios from "axios";
-import axiosRetry from "axios-retry";
+import axiosRetry, { exponentialDelay } from "axios-retry";
 import { XMLParser } from "fast-xml-parser";
 import { MessageBuilder, Webhook } from "webhook-discord";
 import { stripHtml } from "string-strip-html";
 
+import { mkdirSync, existsSync, readFileSync } from "node:fs";
 import { join, dirname } from "path";
-import { Low, JSONFile } from "lowdb";
+import { open } from "lowdb";
 import { fileURLToPath } from "url";
 
-axiosRetry(axios, { retryDelay: axiosRetry.exponentialDelay });
+axiosRetry(axios, { retryDelay: exponentialDelay });
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
-/** Local data, to track last published date and last WinBox version. */
-const file = join(__dirname, "data/data.json");
-const adapter = new JSONFile(file);
-const db = new Low(adapter);
-
-const Hook = new Webhook(process.env.WEBHOOK_URL);
 const changelogRSSList = [
   "https://download.mikrotik.com/routeros/latest-stable-and-long-term.rss",
   "https://download.mikrotik.com/routeros/latest-development.rss",
   "https://download.mikrotik.com/routeros/latest-testing.rss",
 ];
-const winboxPage = "https://mikrotik.com/download";
-const changelogsLink = "https://mikrotik.com/download/changelogs";
+const securityRSS = "https://cdn.mikrotik.com/web-assets/supportsec/rss.xml";
+const rssList = [...changelogRSSList, securityRSS];
+const winboxPage = "https://mikrotik.com/download/winbox";
+const changelogsLink = "https://mikrotik.com/download/changelogs?channelFilter=";
 const winboxRegex = />WinBox (4.+)<\/a>/;
 
 const embedColors = {
@@ -45,6 +38,7 @@ const embedColors = {
   Stable: "#2ECC71",
   Testing: "#E74C3C",
   Development: "#992D22",
+  Security: "#E67E22",
 };
 
 function dateLog() {
@@ -56,6 +50,39 @@ const logger = {
   error: (...args) => console.error(dateLog(), ...args),
 };
 
+if (!process.env.WEBHOOK_URL) {
+  logger.error("WEBHOOK_URL environment variable not set.");
+  process.exit(1);
+}
+
+/** Local data, to track last published date and last WinBox version. */
+const dataDir = join(__dirname, "data");
+mkdirSync(dataDir, { recursive: true });
+
+const dbFile = join(dataDir, "data.jsonl");
+const legacyDataFile = join(dataDir, "data.json");
+
+let initialData = { lastWinBoxVersion: "", lastRSSDate: {} };
+if (existsSync(legacyDataFile)) {
+  try {
+    const legacyData = JSON.parse(readFileSync(legacyDataFile, "utf8"));
+    initialData = {
+      lastWinBoxVersion: legacyData.lastWinBoxVersion ?? "",
+      lastRSSDate: legacyData.lastRSSDate ?? {},
+    };
+  } catch (e) {
+    logger.error("Failed to read legacy data file:", e);
+  }
+}
+
+const db = open(dbFile, initialData);
+db.update((draft) => {
+  draft.lastWinBoxVersion ??= "";
+  draft.lastRSSDate ??= {};
+});
+
+const Hook = new Webhook(process.env.WEBHOOK_URL);
+
 function determineCategory(title, rssSource) {
   // Try to parse title first, if failed, then determine with rssSource
   if (title.includes("[long-term]")) return "Long-term";
@@ -63,6 +90,7 @@ function determineCategory(title, rssSource) {
   if (title.includes("[testing]")) return "Testing";
   if (title.includes("[development]")) return "Development";
 
+  if (rssSource === securityRSS) return "Security";
   if (rssSource === changelogRSSList[0]) return "Stable";
   if (rssSource === changelogRSSList[1]) return "Development";
   if (rssSource === changelogRSSList[2]) return "Testing";
@@ -72,8 +100,8 @@ const main = async () => {
   const embedsToSend = [];
 
   await Promise.all([
-    // Process the changelog
-    ...changelogRSSList.map(async (rss) => {
+    // Process the RSS feeds
+    ...rssList.map(async (rss) => {
       try {
         const res = await axios.get(rss, { timeout: REQUEST_TIMEOUT });
         if (res.status === 200) {
@@ -92,9 +120,17 @@ const main = async () => {
           let oldestDate = storedOldestDate;
 
           items.forEach((v) => {
-            const { title, link, "content:encoded": content, pubDate } = v;
+            const {
+              title,
+              link,
+              "content:encoded": contentEncoded,
+              description,
+              pubDate,
+            } = v;
+            const content = contentEncoded ?? description ?? "";
             const jsDate = new Date(pubDate).getTime();
             const category = determineCategory(title, rss);
+            const isSecurity = rss === securityRSS;
 
             if (jsDate <= storedOldestDate) return;
             if (jsDate > oldestDate) oldestDate = jsDate;
@@ -114,13 +150,19 @@ const main = async () => {
             }
 
             const embed = new MessageBuilder()
-              .setName("Mikrotik Changelog Bot")
-              .setTitle(`New RouterOS version published | ${title}`)
+              .setName("MikroTik Changelog Bot")
+              .setTitle(
+                isSecurity
+                  ? `New security notice published | ${title}`
+                  : `New RouterOS version published | ${title}`
+              )
               .setColor(
                 category in embedColors ? embedColors[category] : "#23272A"
               )
               .setDescription(
-                `${effectiveDesc}\n[Click here to read the full changelog](${changelogsLink})`
+                isSecurity
+                  ? `${effectiveDesc}\n[Click here to read the full security notice](${link})`
+                  : `${effectiveDesc}\n[Click here to read the full changelog](${changelogsLink})`
               )
               .setTime(jsDate / 1000)
               .setURL(link);
@@ -128,7 +170,11 @@ const main = async () => {
             embedsToSend.push(embed);
           });
 
-          db.data.lastRSSDate[rss] = oldestDate;
+          if (oldestDate !== storedOldestDate) {
+            db.update((draft) => {
+              draft.lastRSSDate[rss] = oldestDate;
+            });
+          }
         } else {
           logger.error(
             `Error fetching ${rss}. Received a ${res.status} status code.`
@@ -148,10 +194,12 @@ const main = async () => {
 
           // Skip if the version listed on the website is the same
           if (db.data.lastWinBoxVersion === parsedVer) return;
-          db.data.lastWinBoxVersion = parsedVer;
+          db.update((draft) => {
+            draft.lastWinBoxVersion = parsedVer;
+          });
 
           const embed = new MessageBuilder()
-            .setName("Mikrotik Changelog Bot")
+            .setName("MikroTik Changelog Bot")
             .setTitle(`New WinBox version published | ${parsedVer}`)
             .setColor("#0775A1")
             .setDescription(`A new WinBox version was found.`)
@@ -169,9 +217,6 @@ const main = async () => {
       }
     })(),
   ]);
-
-  // Write changes to database.
-  await db.write();
 
   // uh, so everything is in order.
 
@@ -196,10 +241,6 @@ const main = async () => {
 
 (async () => {
   try {
-    await db.read();
-    db.data ||= { lastWinBoxVersion: "", lastRSSDate: {} };
-    db.data.lastRSSDate ||= {};
-
     await main();
 
     // reschedule in 60 seconds

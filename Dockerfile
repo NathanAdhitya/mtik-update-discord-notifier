@@ -1,9 +1,9 @@
-FROM node:17-alpine
+FROM node:24-alpine
 WORKDIR /usr/app
-COPY package.json ./
+COPY package.json package-lock.json ./
 
 ENV NODE_ENV=production
-RUN yarn install
+RUN npm ci --omit=dev
 
 COPY . .
 CMD ["node", "."]

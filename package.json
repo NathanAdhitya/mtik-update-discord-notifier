@@ -7,19 +7,24 @@
   "scripts": {
     "start": "node index.js",
     "start:once": "node index.js --once",
-    "debug": "node index.js --debug"
+    "debug": "node index.js --debug",
+    "lint": "eslint ."
   },
   "dependencies": {
-    "axios": "^0.27.2",
-    "axios-retry": "^3.2.5",
-    "dotenv": "^16.0.0",
-    "esm-wallaby": "^3.2.26",
-    "fast-xml-parser": "^4.0.3",
-    "lowdb": "^3.0.0",
-    "string-strip-html": "^9.1.6",
+    "axios": "^1.23.0",
+    "axios-retry": "^4.5.0",
+    "dotenv": "^18.0.10",
+    "fast-xml-parser": "^5.12.2",
+    "lowdb": "^8.0.3",
+    "string-strip-html": "^14.0.0",
     "webhook-discord": "^3.7.8"
   },
   "devDependencies": {
-    "eslint": "^8.14.0"
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.1"
+  },
+  "engines": {
+    "node": ">=22"
   }
 }
