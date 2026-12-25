@@ -29,9 +29,9 @@ const changelogRSSList = [
 ];
 const securityRSS = "https://cdn.mikrotik.com/web-assets/supportsec/rss.xml";
 const rssList = [...changelogRSSList, securityRSS];
-const winboxPage = "https://mikrotik.com/download/winbox";
+// const winboxPage = "https://mikrotik.com/download/winbox";
 const changelogsLink = "https://mikrotik.com/download/changelogs?channelFilter=";
-const winboxRegex = />WinBox (4.+)<\/a>/;
+// const winboxRegex = />What's (4.+)<\/a>/;
 
 const embedColors = {
   "Long-term": "#3498DB",
@@ -185,37 +185,37 @@ const main = async () => {
       }
     }),
     // Process the Winbox
-    (async () => {
-      try {
-        const res = await axios.get(winboxPage, { timeout: REQUEST_TIMEOUT });
-        if (res.status === 200) {
-          const resp = res.data;
-          const parsedVer = winboxRegex.exec(resp)[1];
+    // (async () => {
+    //   try {
+    //     const res = await axios.get(winboxPage, { timeout: REQUEST_TIMEOUT });
+    //     if (res.status === 200) {
+    //       const resp = res.data;
+    //       const parsedVer = winboxRegex.exec(resp)[1];
 
-          // Skip if the version listed on the website is the same
-          if (db.data.lastWinBoxVersion === parsedVer) return;
-          db.update((draft) => {
-            draft.lastWinBoxVersion = parsedVer;
-          });
+    //       // Skip if the version listed on the website is the same
+    //       if (db.data.lastWinBoxVersion === parsedVer) return;
+    //       db.update((draft) => {
+    //         draft.lastWinBoxVersion = parsedVer;
+    //       });
 
-          const embed = new MessageBuilder()
-            .setName("MikroTik Changelog Bot")
-            .setTitle(`New WinBox version published | ${parsedVer}`)
-            .setColor("#0775A1")
-            .setDescription(`A new WinBox version was found.`)
-            .setTime()
-            .setURL(winboxPage);
+    //       const embed = new MessageBuilder()
+    //         .setName("MikroTik Changelog Bot")
+    //         .setTitle(`New WinBox version published | ${parsedVer}`)
+    //         .setColor("#0775A1")
+    //         .setDescription(`A new WinBox version was found.`)
+    //         .setTime()
+    //         .setURL(winboxPage);
 
-          embedsToSend.push(embed);
-        } else {
-          logger.error(
-            `Error fetching ${winboxPage}. Received a ${res.status} status code.`
-          );
-        }
-      } catch (e) {
-        logger.error(e);
-      }
-    })(),
+    //       embedsToSend.push(embed);
+    //     } else {
+    //       logger.error(
+    //         `Error fetching ${winboxPage}. Received a ${res.status} status code.`
+    //       );
+    //     }
+    //   } catch (e) {
+    //     logger.error(e);
+    //   }
+    // })(),
   ]);
 
   // uh, so everything is in order.
